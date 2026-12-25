@@ -94,7 +94,7 @@ void Parser::exp(const std::string& s) {
 	case ELSE:case ELSEIF:ex(MultiLang::else_without_if);
 	case ENDIF:ex(MultiLang::endif_without_if);
 	case ENDFUNCTION:ex(MultiLang::end_function_without_function);
-	case ENDMETHOD:ex("End Method without Method");
+	case ENDMETHOD:ex(MultiLang::endmethod_without_method);
 	case UNTIL:ex(MultiLang::until_without_repeat);
 	case FOREVER:ex(MultiLang::forever_without_repeat);
 	case CASE:ex(MultiLang::case_without_select);
@@ -105,7 +105,7 @@ void Parser::exp(const std::string& s) {
 
 std::string Parser::parseIdent() {
 	if (toker->curr() == SELF) {
-		if (!inMethod) ex("Self can only be used inside a method");
+		if (!inMethod) ex(MultiLang::self_can_only_be_used_in_functions);
 		toker->next();
 		return "self";
 	}
@@ -258,7 +258,7 @@ void Parser::parseStmtSeq(StmtSeqNode* stmts, int scope, bool debug) {
 		}
 		break;
 		case SELF:
-			if (!inMethod) ex("Self can only be used inside a method");
+			if (!inMethod) ex(MultiLang::self_can_only_be_used_in_functions);
 			toker->next();
 			result = parseIdentStatement("self", debug);
 			break;
@@ -1338,7 +1338,7 @@ ExprNode* Parser::parsePrimary(bool opt) {
 		result = new IntConstNode(0);
 		toker->next(); break;
 	case SELF:
-		if (!inMethod) ex("Self can only be used inside a method");
+		if (!inMethod) ex(MultiLang::self_can_only_be_used_in_functions);
 		toker->next();
 		result = parsePrimaryIdent("self");
 		break;

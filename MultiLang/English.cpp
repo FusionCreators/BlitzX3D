@@ -250,6 +250,8 @@ static constexpr const char* macro_exceeded = "Macro expansion depth exceeded";
 static constexpr const char* unsupported_operator = "Unsupported operator: {0}";
 static constexpr const char* expression_evaluation_resulted_in_no_value = "Expression evaluation resulted in no value";
 static constexpr const char* invalid_macro_string = "Invalid macro string";
+static constexpr const char* endmethod_without_method = "End Method without Method";
+static constexpr const char* self_can_only_be_used_in_functions = "Self can only be used inside a method";
 
 // krim blitz3d garbo 
 static constexpr const char* enum_member_must_be_integer = "Enum number must be integer";
