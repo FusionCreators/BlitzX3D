@@ -94,6 +94,7 @@ void Parser::exp(const std::string& s) {
 	case ELSE:case ELSEIF:ex(MultiLang::else_without_if);
 	case ENDIF:ex(MultiLang::endif_without_if);
 	case ENDFUNCTION:ex(MultiLang::end_function_without_function);
+	case ENDMETHOD:ex("End Method without Method");
 	case UNTIL:ex(MultiLang::until_without_repeat);
 	case FOREVER:ex(MultiLang::forever_without_repeat);
 	case CASE:ex(MultiLang::case_without_select);
@@ -103,6 +104,11 @@ void Parser::exp(const std::string& s) {
 }
 
 std::string Parser::parseIdent() {
+	if (toker->curr() == SELF) {
+		if (!inMethod) ex("Self can only be used inside a method");
+		toker->next();
+		return "self";
+	}
 	if (isSoftKeyword(toker->curr())) {
 		std::string t = tolower(toker->text());
 		toker->next();
@@ -134,7 +140,7 @@ StmtNode* Parser::parseIdentStatement(const std::string& ident, bool debug) {
 			int nest = 1, k;
 			for (k = 1;; ++k) {
 				int c = toker->lookAhead(k);
-				if (isTerm(c)) ex(MultiLang::mismatched_brackets);
+				if (isTerm(c) || c == EOF) ex(MultiLang::mismatched_brackets); // eof was missing here...
 				else if (c == '(') ++nest;
 				else if (c == ')' && !--nest) break;
 			}
@@ -164,9 +170,9 @@ StmtNode* Parser::parseIdentStatement(const std::string& ident, bool debug) {
 		return new ExprStmtNode(call);
 	}
 	else {
-		VarNode* var = parseVar(ident, tag);
-		if (CallIndirectNode* c = tryParseFieldCall(var)) return new ExprStmtNode(c);
-		return parseAssignment(var);
+		std::unique_ptr<VarNode> var(parseVar(ident, tag));
+		if (MethodNode* call = parseMethod(var.get(), true)) return new ExprStmtNode(call);
+		return parseAssignment(var.release());
 	}
 }
 
@@ -190,9 +196,9 @@ ExprNode* Parser::parsePrimaryIdent(const std::string& ident) {
 		result = new CallNode(ident, tag, exprs.release());
 	}
 	else {
-		VarNode* var = parseVar(ident, tag);
-		if (CallIndirectNode* c = tryParseFieldCall(var)) result = c;
-		else result = new VarExprNode(var);
+		std::unique_ptr<VarNode> var(parseVar(ident, tag));
+		if (MethodNode* call = parseMethod(var.get(), false)) result = call;
+		else result = new VarExprNode(var.release());
 	}
 	return result;
 }
@@ -251,6 +257,11 @@ void Parser::parseStmtSeq(StmtSeqNode* stmts, int scope, bool debug) {
 			result = new IncludeNode(incfile, ss.release());
 		}
 		break;
+		case SELF:
+			if (!inMethod) ex("Self can only be used inside a method");
+			toker->next();
+			result = parseIdentStatement("self", debug);
+			break;
 		case IDENT:
 		{
 			std::string ident = toker->text();
@@ -441,7 +452,7 @@ void Parser::parseStmtSeq(StmtSeqNode* stmts, int scope, bool debug) {
 			break;
 		case TYPE:
 			if (scope != STMTS_PROG) ex(MultiLang::type_can_only_appear_in_main);
-			toker->next(); structs->push_back(parseStructDecl());
+			toker->next(); structs->push_back(parseStructDecl(debug));
 			break;
 		case ENUM:
 			if (scope != STMTS_PROG) ex("Enum can only appear in main");
@@ -548,14 +559,14 @@ void Parser::parseStmtSeq(StmtSeqNode* stmts, int scope, bool debug) {
 			if (experimentalSyntaxEnabled && !withStack.empty()) {
 				std::string fieldIdent = parseIdent();
 				std::string fieldTag = parseTypeTag();
-				if (toker->curr() == '=' || toker->curr() == PLUSEQ || toker->curr() == MINUSEQ || toker->curr() == STAREQ || toker->curr() == SLASHEQ || toker->curr() == AMPEQ) {
-					DeclVarNode* tempNode = withStack.back();
-					VarExprNode* base = new VarExprNode(tempNode);
-					FieldVarNode* fvn = new FieldVarNode(base, fieldIdent, fieldTag);
-					result = parseAssignment(fvn);
+				if (isTerm(toker->curr()) || toker->curr() == EOF) {
+					result = new LabelNode(fieldIdent, datas->size());
 					break;
 				}
-				result = new LabelNode(fieldIdent, datas->size());
+				VarExprNode* base = new VarExprNode(withStack.back(), false);
+				std::unique_ptr<FieldVarNode> field(new FieldVarNode(base, fieldIdent, fieldTag));
+				if (MethodNode* call = parseMethod(field.get(), true)) result = new ExprStmtNode(call);
+				else result = parseAssignment(field.release());
 				break;
 			}
 			std::string t = parseIdent();
@@ -657,13 +668,52 @@ std::vector<std::string>* Parser::parseFuncPtrParamTags() {
 	return tags.release();
 }
 
-CallIndirectNode* Parser::tryParseFieldCall(VarNode* var) {
-	if (!experimentalSyntaxEnabled || !lastVarIsField || toker->curr() != '(') return 0;
-	toker->next();
-	std::unique_ptr<ExprSeqNode> exprs(parseExprSeq());
-	if (toker->curr() != ')') exp("')'");
-	toker->next();
-	return new CallIndirectNode(new VarExprNode(var), exprs.release());
+MethodNode* Parser::parseMethod(VarNode* var, bool statement) {
+    FieldVarNode* field = dynamic_cast<FieldVarNode*>(var);
+    if (!field || (!statement && toker->curr() != '(')) return nullptr;
+
+    if (statement) {
+        switch (toker->curr()) {
+        case '=':
+        case PLUSEQ:
+        case MINUSEQ:
+        case STAREQ:
+        case SLASHEQ:
+        case AMPEQ:
+            return nullptr;
+        }
+    }
+
+    std::unique_ptr<ExprSeqNode> exprs;
+
+    if (toker->curr() == '(') {
+        int k = 0;
+
+        if (statement) {
+            int nest = 1;
+            for (k = 1;; ++k) {
+                int c = toker->lookAhead(k);
+                if (isTerm(c) || c == EOF) ex(MultiLang::mismatched_brackets);
+                else if (c == '(') ++nest;
+                else if (c == ')' && !--nest) break;
+            }
+        }
+
+        int after = toker->lookAhead(k + 1);
+        if (!statement || isTerm(after) || after == EOF || after == ELSE || after == ELSEIF || after == ENDIF) {
+            toker->next();
+            exprs.reset(parseExprSeq());
+            if (toker->curr() != ')') exp("')'");
+            toker->next();
+        }
+        else exprs.reset(parseExprSeq());
+    }
+    else exprs.reset(parseExprSeq());
+
+    MethodNode* method = new MethodNode(field->expr, exprs.get(), field->ident, field->tag);
+    field->expr = nullptr;
+    exprs.release();
+    return method;
 }
 
 VarNode* Parser::parseVar() {
@@ -683,7 +733,6 @@ VarNode* Parser::parseVar(const std::string& ident, const std::string& tag) {
 	}
 	else var = std::unique_ptr<IdentVarNode>(new IdentVarNode(ident, tag));
 
-	bool isField = false;
 	for (;;) {
 		if (toker->curr() == '\\') {
 			toker->next();
@@ -691,7 +740,6 @@ VarNode* Parser::parseVar(const std::string& ident, const std::string& tag) {
 			std::string tag = parseTypeTag();
 			ExprNode* expr = new VarExprNode(var.release());
 			var = std::unique_ptr<FieldVarNode>(new FieldVarNode(expr, ident, tag));
-			isField = true;
 		}
 		else if (toker->curr() == '[') {
 			toker->next();
@@ -700,13 +748,11 @@ VarNode* Parser::parseVar(const std::string& ident, const std::string& tag) {
 			toker->next();
 			ExprNode* expr = new VarExprNode(var.release());
 			var = std::unique_ptr<VectorVarNode>(new VectorVarNode(expr, exprs.release()));
-			isField = false;
 		}
 		else {
 			break;
 		}
 	}
-	lastVarIsField = isField; // must be set last as the nested parseVar calls will overwrite it
 	return var.release();
 }
 
@@ -781,23 +827,65 @@ DeclNode* Parser::parseFuncDecl(bool debug) {
 	toker->next();
 	std::unique_ptr<StmtSeqNode> stmts(parseStmtSeq(STMTS_BLOCK, debug));
 	if (toker->curr() != ENDFUNCTION) exp("'End Function'");
-	StmtNode* ret = new ReturnNode(0); ret->pos = toker->pos();
-	stmts->push_back(ret); toker->next();
+	if (stmts->stmts.empty() || !dynamic_cast<ReturnNode*>(stmts->stmts.back())) {
+		StmtNode* ret = new ReturnNode(0); ret->pos = toker->pos();
+		stmts->push_back(ret);
+	}
+	toker->next();
+	DeclNode* d = new FuncDeclNode(ident, tag, params.release(), stmts.release());
+	d->pos = pos; d->file = incfile;
+	return d;
+}
+// secretly a function
+DeclNode* Parser::parseMethodDecl(const std::string& name, bool debug) {
+	int pos = toker->pos();
+	std::string ident = "_bbmethod_" + std::to_string(name.size()) + "_" + name + "_" + parseIdent();
+	std::string tag = parseTypeTag();
+	if (toker->curr() != '(') exp("'('");
+	std::unique_ptr<DeclSeqNode> params(new DeclSeqNode());
+	params->push_back(new VarDeclNode("self", name, DECL_PARAM, false, 0));
+	if (toker->next() != ')') {
+		for (;;) {
+			DeclNode* var = parseVarDecl(DECL_PARAM, false);
+			params->push_back(var);
+			if (toker->curr() != ',') break;
+			toker->next();
+		}
+		if (toker->curr() != ')') exp("')'");
+	}
+	toker->next();
+	std::unique_ptr<StmtSeqNode> stmts;
+	inMethod = true;
+	try { stmts.reset(parseStmtSeq(STMTS_BLOCK, debug)); }
+	catch (...) { inMethod = false; throw; }
+	inMethod = false;
+	if (toker->curr() != ENDMETHOD) exp("'End Method'");
+	if (stmts->stmts.empty() || !dynamic_cast<ReturnNode*>(stmts->stmts.back())) {
+		StmtNode* ret = new ReturnNode(0); ret->pos = toker->pos();
+		stmts->push_back(ret);
+	}
+	toker->next();
 	DeclNode* d = new FuncDeclNode(ident, tag, params.release(), stmts.release());
 	d->pos = pos; d->file = incfile;
 	return d;
 }
 
-DeclNode* Parser::parseStructDecl() {
+DeclNode* Parser::parseStructDecl(bool debug) {
 	int pos = toker->pos();
 	std::string ident = parseIdent();
 	while (toker->curr() == '\n') toker->next();
 	std::unique_ptr<DeclSeqNode> fields(new DeclSeqNode());
-	while (toker->curr() == FIELD) {
-		do {
+	while (toker->curr() == FIELD || toker->curr() == METHOD) {
+		if (toker->curr() == METHOD) {
 			toker->next();
-			fields->push_back(parseVarDecl(DECL_FIELD, false));
-		} while (toker->curr() == ',');
+			funcs->push_back(parseMethodDecl(ident, debug));
+		}
+		else {
+			do {
+				toker->next();
+				fields->push_back(parseVarDecl(DECL_FIELD, false));
+			} while (toker->curr() == ',');
+		}
 		while (toker->curr() == '\n') toker->next();
 	}
 	if (toker->curr() != ENDTYPE) exp(MultiLang::field_or_end_type);
@@ -1172,12 +1260,10 @@ ExprNode* Parser::parsePrimary(bool opt) {
 		toker->next();  // mmmm yummy .
 		std::string fieldIdent = parseIdent();
 		std::string fieldTag = parseTypeTag();
-		DeclVarNode* tempNode = withStack.back();
-		VarExprNode* base = new VarExprNode(tempNode);
-		FieldVarNode* fvn = new FieldVarNode(base, fieldIdent, fieldTag);
-		lastVarIsField = true;
-		if (CallIndirectNode* c = tryParseFieldCall(fvn)) return c;
-		return new VarExprNode(fvn);
+		VarExprNode* base = new VarExprNode(withStack.back(), false);
+		std::unique_ptr<FieldVarNode> field(new FieldVarNode(base, fieldIdent, fieldTag));
+		if (MethodNode* call = parseMethod(field.get(), false)) return call;
+		return new VarExprNode(field.release());
 	}
 
 	int primaryToken = toker->curr();
@@ -1251,6 +1337,11 @@ ExprNode* Parser::parsePrimary(bool opt) {
 	case BBFALSE:
 		result = new IntConstNode(0);
 		toker->next(); break;
+	case SELF:
+		if (!inMethod) ex("Self can only be used inside a method");
+		toker->next();
+		result = parsePrimaryIdent("self");
+		break;
 	case IDENT:
 		ident = toker->text();
 		toker->next();

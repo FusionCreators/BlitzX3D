@@ -53,6 +53,18 @@ struct CallNode : public ExprNode {
 	TNode* translate(Codegen* g);
 };
 
+struct MethodNode : public ExprNode {
+	ExprNode* expr;
+	ExprSeqNode* exprs;
+	std::string ident, tag;
+	ExprNode* sem_call;
+
+	MethodNode(ExprNode* e, ExprSeqNode* es, const std::string& i, const std::string& t) :expr(e), exprs(es), ident(i), tag(t), sem_call(0) {}
+	~MethodNode() { delete expr; delete exprs; delete sem_call; }
+	ExprNode* semant(Environ* e);
+	TNode* translate(Codegen* g);
+};
+
 struct CallPtrNode : public ExprNode {
 	std::string ident;
 	Decl* sem_decl;
@@ -74,8 +86,9 @@ struct CallIndirectNode : public ExprNode {
 
 struct VarExprNode : public ExprNode {
 	VarNode* var;
-	VarExprNode(VarNode* v) :var(v) {}
-	~VarExprNode() { delete var; }
+	bool ownsVar;
+	VarExprNode(VarNode* v, bool own = true) :var(v), ownsVar(own) {}
+	~VarExprNode() { if (ownsVar) delete var; }
 	ExprNode* semant(Environ* e);
 	TNode* translate(Codegen* g);
 };

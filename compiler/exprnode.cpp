@@ -164,6 +164,41 @@ void ExprSeqNode::castTo(Type* t, Environ* e) {
 }
 
 ///////////////////
+// Method call   //
+///////////////////
+
+ExprNode* MethodNode::semant(Environ* e) {
+	expr = expr->semant(e);
+	StructType* s = expr->sem_type->structType();
+	if (!s || s == Type::null_type) ex(MultiLang::variable_must_be_type);
+	std::unique_ptr<ExprNode> receiver(new CastNode(expr, s));
+	expr = nullptr;
+
+	if (s->fields->findDecl(ident)) {
+		std::unique_ptr<FieldVarNode> field(new FieldVarNode(receiver.get(), ident, tag));
+		receiver.release();
+		std::unique_ptr<ExprNode> func(new VarExprNode(field.get()));
+		field.release();
+		sem_call = new CallIndirectNode(func.get(), exprs);
+		func.release();
+	}
+	else {
+		std::string name = "_bbmethod_" + std::to_string(s->ident.size()) + "_" + s->ident + "_" + ident;
+		exprs->exprs.insert(exprs->exprs.begin(), receiver.get());
+		receiver.release();
+		sem_call = new CallNode(name, tag, exprs);
+	}
+	exprs = nullptr;
+	sem_call = sem_call->semant(e);
+	sem_type = sem_call->sem_type;
+	return this;
+}
+
+TNode* MethodNode::translate(Codegen* g) {
+	return sem_call->translate(g);
+}
+
+///////////////////
 // Function call //
 ///////////////////
 ExprNode* CallNode::semant(Environ* e) {

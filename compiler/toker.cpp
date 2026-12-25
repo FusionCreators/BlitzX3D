@@ -50,6 +50,9 @@ static void makeKeywords()
     alphaTokes["Continue"] = CONTINUE;
     alphaTokes["Function"] = FUNCTION;
     alphaTokes["End Function"] = ENDFUNCTION;
+    alphaTokes["Method"] = METHOD;
+    alphaTokes["End Method"] = ENDMETHOD;
+    alphaTokes["Self"] = SELF;
     alphaTokes["Type"] = TYPE;
     alphaTokes["End Type"] = ENDTYPE;
     alphaTokes["Each"] = EACH;
@@ -111,9 +114,7 @@ static void makeKeywords()
         alphaTokes["End Switch"] = ENDSELECT;
         alphaTokes["Array"] = DIM;
         alphaTokes["Interger"] = BBINT;
-        alphaTokes["Method"] = FUNCTION;
         alphaTokes["Fun"] = FUNCTION;
-        alphaTokes["End Method"] = ENDFUNCTION;
         alphaTokes["EndFun"] = ENDFUNCTION;
         alphaTokes["End Fun"] = ENDFUNCTION;
         alphaTokes["EndType"] = ENDTYPE;

@@ -26,8 +26,7 @@ private:
 	std::vector<DeclVarNode*> withStack;
 	std::map<std::string, bool> funcPtrIdents;
 	
-	bool lastVarIsField = false;
-	CallIndirectNode* tryParseFieldCall(VarNode* var);
+	bool inMethod = false;
 
 	DeclSeqNode* consts;
 	DeclSeqNode* structs;
@@ -53,12 +52,14 @@ private:
 
 	VarNode* parseVar();
 	VarNode* parseVar(const std::string& ident, const std::string& tag);
+	MethodNode* parseMethod(VarNode* var, bool statement);
 	IfNode* parseIf(bool debug);
 
 	DeclNode* parseVarDecl(int kind, bool constant);
 	DimNode* parseArrayDecl();
 	DeclNode* parseFuncDecl(bool debug);
-	DeclNode* parseStructDecl();
+	DeclNode* parseMethodDecl(const std::string& typeName, bool debug);
+	DeclNode* parseStructDecl(bool debug);
 	DeclNode* parseEnumDecl();
 
 	std::vector<std::string>* parseFuncPtrParamTags();
